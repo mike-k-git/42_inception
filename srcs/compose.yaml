@@ -1,0 +1,256 @@
+name: ${PROJECT}
+
+services:
+  mariadb:
+    container_name: mariadb
+    pull_policy: never
+    image: mariadb
+    build: ./requirements/mariadb
+    volumes:
+      - mariadb:/var/lib/mysql
+    env_file:
+      - path: ./.env
+        required: true
+    environment:
+      MARIADB_IP: ${MARIADB_IP}
+      MARIADB_PORT: ${MARIADB_PORT}
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/mariadb_root_password
+      MARIADB_USER_NAME_FILE: /run/secrets/mariadb_user_name
+      MARIADB_USER_PASSWORD_FILE: /run/secrets/mariadb_user_password
+      ADMINER_USER_NAME_FILE: /run/secrets/adminer_user_name
+      ADMINER_USER_PASSWORD_FILE: /run/secrets/adminer_user_password
+      DATABASE: ${DATABASE}
+      WORDPRESS_IP: ${WORDPRESS_IP}
+      ADMINER_IP: ${ADMINER_IP}
+    secrets:
+      - mariadb_root_password
+      - mariadb_user_password
+      - mariadb_user_name
+      - adminer_user_password
+      - adminer_user_name
+    networks:
+      inception:
+        ipv4_address: ${MARIADB_IP}
+    expose:
+      - "${MARIADB_PORT}/tcp"
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping -u root -p$(cat /run/secrets/mariadb_root_password) || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  wordpress:
+    container_name: wordpress
+    pull_policy: never
+    image: wordpress
+    env_file:
+      - path: ./.env
+        required: true
+    build: 
+      context: ./requirements/wordpress
+      args:
+        WORDPRESS_PORT: ${WORDPRESS_PORT}
+        WP_USER: ${WP_USER}
+        WP_PASS: ${WP_PASS}
+        GROUP_NAME: ${GROUP_NAME}
+        GROUP_ID: ${GROUP_ID}
+    environment:
+      MARIADB_IP: ${MARIADB_IP}
+      MARIADB_PORT: ${MARIADB_PORT}
+      REDIS_IP: ${REDIS_IP}
+      MARIADB_USER_NAME_FILE: /run/secrets/mariadb_user_name
+      MARIADB_USER_PASSWORD_FILE: /run/secrets/mariadb_user_password
+      WORDPRESS_ADMIN_NAME_FILE: /run/secrets/wordpress_admin_name
+      WORDPRESS_ADMIN_PASSWORD_FILE: /run/secrets/wordpress_admin_password
+      WORDPRESS_ADMIN_EMAIL_FILE: /run/secrets/wordpress_admin_email
+      WORDPRESS_USER_NAME_FILE: /run/secrets/wordpress_user_name
+      WORDPRESS_USER_PASSWORD_FILE: /run/secrets/wordpress_user_password
+      WORDPRESS_USER_EMAIL_FILE: /run/secrets/wordpress_user_email
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      DATABASE: ${DATABASE}
+      DOMAIN: ${DOMAIN}
+      PROJECT: ${PROJECT}
+    volumes:
+      - wordpress:/var/www/html/wordpress
+    secrets:
+      - mariadb_user_password
+      - mariadb_user_name
+      - wordpress_admin_password
+      - wordpress_admin_name
+      - wordpress_admin_email
+      - wordpress_user_password
+      - wordpress_user_name
+      - wordpress_user_email
+      - redis_password
+    networks:
+      inception:
+        ipv4_address: ${WORDPRESS_IP}
+    expose:
+      - "${WORDPRESS_PORT}/tcp"
+    restart: always
+    depends_on:
+      mariadb:
+        condition: service_healthy
+        restart: true
+
+  nginx:
+    container_name: nginx
+    pull_policy: never
+    image: nginx
+    env_file:
+      - path: ./.env
+        required: true
+    build:
+      context: ./requirements/nginx
+      args:
+        DOMAIN: ${DOMAIN}
+        WORDPRESS_IP: ${WORDPRESS_IP}
+        WORDPRESS_PORT: ${WORDPRESS_PORT}
+        NGINX_CONTAINER_PORT: ${NGINX_CONTAINER_PORT}
+    volumes:
+      - wordpress:/var/www/html/wordpress
+    networks:
+      inception:
+    ports:
+      - ${NGINX_HOST_PORT}:${NGINX_CONTAINER_PORT}
+    restart: always
+    depends_on:
+      - wordpress
+
+  redis:
+    container_name: redis
+    pull_policy: never
+    image: redis
+    build: ./requirements/bonus/redis
+    secrets:
+      - redis_password
+    environment:
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+    networks:
+      inception:
+        ipv4_address: ${REDIS_IP}
+    expose:
+      - "6379/tcp"
+    restart: always
+    depends_on:
+      wordpress:
+        condition: service_started
+
+  ftp:
+    container_name: ftp
+    pull_policy: never
+    image: ftp
+    build: 
+      context: ./requirements/bonus/ftp
+      args:
+        FTP_USER: ${FTP_USER}
+        FTP_PASS: ${FTP_PASS}
+        GROUP_NAME: ${GROUP_NAME}
+        GROUP_ID: ${GROUP_ID}
+    networks:
+      inception:
+    volumes:
+      - wordpress:/home/ftp
+    restart: always
+    ports:
+      - "21:21"
+      - "21000-21010:21000-21010"
+    depends_on:
+      wordpress:
+        condition: service_started
+
+  adminer:
+    container_name: adminer
+    pull_policy: never
+    image: adminer
+    build: ./requirements/bonus/adminer
+    networks:
+      inception:
+        ipv4_address: ${ADMINER_IP}
+    restart: always
+    depends_on:
+      mariadb:
+        condition: service_healthy
+        restart: true
+    ports:
+      - "8080:8080"
+
+  static:
+    container_name: static
+    pull_policy: never
+    image: static
+    build: ./requirements/bonus/static
+    networks:
+      inception:
+    restart: always
+    ports:
+      - "8081:8081"
+
+  mailhog:
+    container_name: mailhog
+    pull_policy: never
+    image: mailhog
+    build: ./requirements/bonus/mailhog
+    networks:
+      inception:
+    restart: always
+    expose:
+      - "1025/tcp"
+    ports:
+      - "8025:8025"
+
+volumes:
+  mariadb:
+    name: mariadb
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${HOME}/data/mariadb
+  wordpress:
+    name: wordpress
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${HOME}/data/wordpress
+
+secrets:
+  mariadb_root_password:
+    file: ../secrets/mariadb_root_password.txt
+  mariadb_user_password:
+    file: ../secrets/mariadb_user_password.txt
+  mariadb_user_name:
+    file: ../secrets/mariadb_user_name.txt
+  wordpress_admin_password:
+    file: ../secrets/wordpress_admin_password.txt
+  wordpress_admin_name:
+    file: ../secrets/wordpress_admin_name.txt
+  wordpress_admin_email:
+    file: ../secrets/wordpress_admin_email.txt
+  wordpress_user_password:
+    file: ../secrets/wordpress_user_password.txt
+  wordpress_user_name:
+    file: ../secrets/wordpress_user_name.txt
+  wordpress_user_email:
+    file: ../secrets/wordpress_user_email.txt
+  redis_password:
+    file: ../secrets/redis_password.txt
+  ftp_user_name:
+    file: ../secrets/ftp_user_name.txt
+  ftp_user_password:
+    file: ../secrets/ftp_user_password.txt
+  adminer_user_name:
+    file: ../secrets/adminer_user_name.txt
+  adminer_user_password:
+    file: ../secrets/adminer_user_password.txt
+
+networks:
+  inception:
+    name: ${PROJECT}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${SUBNET}
